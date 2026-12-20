@@ -29,7 +29,7 @@ class SupabaseService {
     required CustomerProfile customer,
     required List<CartItemModel> items,
     required String deliveryInstructions,
-    String paymentMethod = 'paystack_transfer',
+    String paymentMethod = 'monnify',
     bool marketingOptIn = true,
   }) async {
     try {
@@ -233,7 +233,7 @@ class SupabaseService {
     required String quotationId,
     required String phone,
     required String email,
-    String paymentMethod = 'paystack_transfer',
+    String paymentMethod = 'monnify',
   }) async {
     try {
       final data = await _client.rpc(
@@ -251,6 +251,78 @@ class SupabaseService {
       return (ok: false, order: null, error: 'Could not approve quotation right now.');
     } catch (err) {
       return (ok: false, order: null, error: _friendlyError(err));
+    }
+  }
+
+  /// Asks the server (monnify-init edge function) to open a Monnify checkout
+  /// for an unpaid order. The server checks the order belongs to this phone +
+  /// email and charges the order total stored in the database.
+  Future<({bool ok, String? checkoutUrl, String? reference, String? redirectUrl, String? error})>
+      startMonnifyPayment({
+    required String orderId,
+    required String phone,
+    required String email,
+  }) async {
+    try {
+      final res = await _client.functions.invoke(
+        'monnify-init',
+        body: {'orderId': orderId, 'phone': phone.trim(), 'email': email.trim().toLowerCase()},
+      );
+      final data = res.data;
+      if (data is Map && data['ok'] == true && data['checkoutUrl'] is String) {
+        return (
+          ok: true,
+          checkoutUrl: data['checkoutUrl'] as String,
+          reference: data['reference']?.toString(),
+          redirectUrl: data['redirectUrl']?.toString(),
+          error: null,
+        );
+      }
+      return (
+        ok: false,
+        checkoutUrl: null,
+        reference: null,
+        redirectUrl: null,
+        error: data is Map ? data['error']?.toString() : 'Could not start payment.',
+      );
+    } on FunctionException catch (err) {
+      final details = err.details;
+      final msg = details is Map ? details['error']?.toString() : null;
+      return (
+        ok: false,
+        checkoutUrl: null,
+        reference: null,
+        redirectUrl: null,
+        error: msg ?? 'Online payment is not available right now. Please try again shortly.',
+      );
+    } catch (err) {
+      return (ok: false, checkoutUrl: null, reference: null, redirectUrl: null, error: _friendlyError(err));
+    }
+  }
+
+  /// Confirms a Monnify payment server-side (verify-monnify edge function).
+  /// Returns 'paid', 'pending' (e.g. a bank transfer still arriving) or 'failed'.
+  Future<({String status, String? error})> verifyMonnifyPayment({
+    required String reference,
+    required String orderId,
+  }) async {
+    try {
+      final res = await _client.functions.invoke(
+        'verify-monnify',
+        body: {'reference': reference, 'orderId': orderId},
+      );
+      final data = res.data;
+      if (data is Map && data['ok'] == true) return (status: 'paid', error: null);
+      if (data is Map && data['pending'] == true) return (status: 'pending', error: null);
+      return (status: 'failed', error: data is Map ? data['error']?.toString() : null);
+    } on FunctionException catch (err) {
+      final details = err.details;
+      return (
+        status: 'failed',
+        error: details is Map ? details['error']?.toString() : 'Could not confirm payment yet.',
+      );
+    } catch (err) {
+      return (status: 'failed', error: _friendlyError(err));
     }
   }
 

@@ -2,6 +2,7 @@ import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 
 import '../config/app_config.dart';
+import 'monnify_payment.dart';
 import '../models/models.dart';
 import '../state/app_state.dart';
 import '../theme/app_theme.dart';
@@ -32,6 +33,7 @@ class _BasketCheckoutSheet extends StatefulWidget {
 class _BasketCheckoutSheetState extends State<_BasketCheckoutSheet> {
   bool _inCheckoutStep = false;
   bool _locationConfirmed = false;
+  bool _riderPaymentAgreed = false;
   bool _isPlacing = false;
   bool _editingDetails = false;
   bool _isLookingUpProfile = false;
@@ -140,6 +142,13 @@ class _BasketCheckoutSheetState extends State<_BasketCheckoutSheet> {
       return;
     }
 
+    if (!_riderPaymentAgreed) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Please confirm that you will pay the rider for delivery on arrival.')),
+      );
+      return;
+    }
+
     setState(() => _isPlacing = true);
     final profile = CustomerProfile(
       name: _nameCtrl.text.trim(),
@@ -168,13 +177,11 @@ class _BasketCheckoutSheetState extends State<_BasketCheckoutSheet> {
       return;
     }
 
+    // Pay straight away (Monnify opens on top of this sheet), then show the order.
+    await payForOrderWithMonnify(context, widget.state, res.order!);
+    if (!mounted) return;
     Navigator.of(context).pop();
     widget.state.setTab(3);
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text('Order ${res.order!.orderNumber} placed! Live tracking active.'),
-      ),
-    );
   }
 
   @override
@@ -271,11 +278,11 @@ class _BasketCheckoutSheetState extends State<_BasketCheckoutSheet> {
                               mainAxisAlignment: MainAxisAlignment.spaceBetween,
                               children: [
                                 Text(
-                                  'Dispatch (${state.selectedDistrict.name})',
+                                  'Delivery (${state.selectedDistrict.name})',
                                   style: const TextStyle(fontSize: 13, color: AppColors.inkMuted),
                                 ),
                                 const Text(
-                                  'Custom dispatch fare',
+                                  AppConfig.deliveryLineLabel,
                                   style: TextStyle(fontSize: 13, fontWeight: FontWeight.w500),
                                 ),
                               ],
@@ -299,7 +306,7 @@ class _BasketCheckoutSheetState extends State<_BasketCheckoutSheet> {
                                         height: 18,
                                         child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
                                       )
-                                    : Text(_inCheckoutStep ? 'Confirm & Place Order' : 'Proceed to Checkout'),
+                                    : Text(_inCheckoutStep ? 'Place Order & Pay ${SecurityUtils.formatNaira(state.cartSubtotal)}' : 'Proceed to Checkout'),
                               ),
                             ),
                           ],
@@ -617,6 +624,36 @@ class _BasketCheckoutSheetState extends State<_BasketCheckoutSheet> {
             title: Text(
               'I confirm my Abuja delivery location is ${state.selectedDistrict.name} and the address above is accurate for dispatch delivery.',
               style: const TextStyle(fontSize: 13, height: 1.4),
+            ),
+          ),
+          const SizedBox(height: 12),
+          Material(
+            color: const Color(0xFFFFFBEB),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(10),
+              side: const BorderSide(color: Color(0xFFFDE68A)),
+            ),
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    AppConfig.deliveryNotice,
+                    style: TextStyle(fontSize: 13, height: 1.4),
+                  ),
+                  CheckboxListTile(
+                    value: _riderPaymentAgreed,
+                    onChanged: (v) => setState(() => _riderPaymentAgreed = v ?? false),
+                    controlAffinity: ListTileControlAffinity.leading,
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text(
+                      AppConfig.deliveryConsent,
+                      style: TextStyle(fontSize: 13, height: 1.4, fontWeight: FontWeight.w600),
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
         ],

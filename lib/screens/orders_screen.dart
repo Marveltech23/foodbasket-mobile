@@ -6,6 +6,7 @@ import '../models/models.dart';
 import '../state/app_state.dart';
 import '../theme/app_theme.dart';
 import '../utils/security_utils.dart';
+import 'monnify_payment.dart';
 
 class OrdersScreen extends StatefulWidget {
   final AppState state;
@@ -156,8 +157,11 @@ class _OrdersScreenState extends State<OrdersScreen> {
                         Row(
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
-                            Text('Dispatch (${req.district})', style: const TextStyle(fontSize: 13)),
-                            Text(SecurityUtils.formatNaira(quote.deliveryFee),
+                            Text('Delivery (${req.district})', style: const TextStyle(fontSize: 13)),
+                            Text(
+                                quote.deliveryFee > 0
+                                    ? SecurityUtils.formatNaira(quote.deliveryFee)
+                                    : AppConfig.deliveryLineLabel,
                                 style: const TextStyle(fontWeight: FontWeight.w600)),
                           ],
                         ),
@@ -201,15 +205,14 @@ class _OrdersScreenState extends State<OrdersScreen> {
                                 if (!ctx.mounted) return;
                                 setModalState(() => busy = false);
                                 Navigator.of(ctx).pop();
-                                messenger.showSnackBar(
-                                  SnackBar(
-                                    content: Text(
-                                      res.ok
-                                          ? 'Quotation approved! Active order ${res.order?.orderNumber ?? ''} created.'
-                                          : (res.error ?? 'Could not approve quotation.'),
-                                    ),
-                                  ),
-                                );
+                                if (!res.ok || res.order == null) {
+                                  messenger.showSnackBar(
+                                    SnackBar(content: Text(res.error ?? 'Could not approve quotation.')),
+                                  );
+                                  return;
+                                }
+                                if (!mounted) return;
+                                await payForOrderWithMonnify(context, widget.state, res.order!);
                               },
                         child: busy
                             ? const SizedBox(
@@ -217,7 +220,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
                                 height: 18,
                                 child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
                               )
-                            : Text('Approve & Place Order · ${SecurityUtils.formatNaira(quote.totalPayable)}'),
+                            : Text('Approve & Pay · ${SecurityUtils.formatNaira(quote.totalPayable)}'),
                       ),
                     ),
                     const SizedBox(height: 8),
@@ -422,9 +425,24 @@ class _OrdersScreenState extends State<OrdersScreen> {
                         ),
                         const SizedBox(height: 4),
                         Text(
-                          '${order.district} · Total: ${SecurityUtils.formatNaira(order.total)}',
+                          order.deliveryFee > 0
+                              ? '${order.district} · Total: ${SecurityUtils.formatNaira(order.total)}'
+                              : '${order.district} · ${order.paymentStatus == 'paid' ? 'Paid' : 'To pay'}: ${SecurityUtils.formatNaira(order.total)} (foodstuffs) · Delivery paid to rider',
                           style: const TextStyle(fontSize: 13, color: AppColors.inkSecondary),
                         ),
+                        if (order.paymentStatus == 'pending' &&
+                            order.orderStatus != 'cancelled' &&
+                            order.orderStatus != 'refunded') ...[
+                          const SizedBox(height: 10),
+                          SizedBox(
+                            width: double.infinity,
+                            child: FilledButton.icon(
+                              onPressed: () => payForOrderWithMonnify(context, widget.state, order),
+                              icon: const Icon(Icons.lock_outline, size: 18),
+                              label: Text('Pay now · ${SecurityUtils.formatNaira(order.total)}'),
+                            ),
+                          ),
+                        ],
                         const SizedBox(height: 12),
 
                         // Visual Stage Stepper
@@ -517,6 +535,12 @@ class _OrdersScreenState extends State<OrdersScreen> {
                                         Text(
                                           'ETA: ${order.assignedRider!.eta}',
                                           style: const TextStyle(fontSize: 12, color: AppColors.inkMuted),
+                                        ),
+                                      if (order.deliveryFee <= 0 &&
+                                          (order.assignedRider!.riderFare ?? 0) > 0)
+                                        Text(
+                                          'Delivery fare: pay the rider ${SecurityUtils.formatNaira(order.assignedRider!.riderFare!)} on arrival',
+                                          style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
                                         ),
                                     ],
                                   ),

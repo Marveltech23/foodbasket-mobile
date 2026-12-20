@@ -572,7 +572,7 @@ class _CustomListScreenState extends State<CustomListScreen> {
                 side: const BorderSide(color: AppColors.line),
               ),
               title: Text(
-                'I confirm my Abuja delivery location is ${widget.state.selectedDistrict.name} and my address above is accurate (custom dispatch fare will be included on my quotation).',
+                'I confirm my Abuja delivery location is ${widget.state.selectedDistrict.name} and my address above is accurate. I understand delivery is paid to the rider on arrival.',
                 style: const TextStyle(fontSize: 13, color: AppColors.ink, height: 1.4),
               ),
             ),

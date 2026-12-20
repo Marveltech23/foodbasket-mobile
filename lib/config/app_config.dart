@@ -25,7 +25,15 @@ class AppConfig {
       'https://gwkirywuejlnynvudzhf.supabase.co/storage/v1/object/public/catalog-images/hero/nigerian-foodstuffs-hero-6c983b16.jpg';
 
   /// Abuja FCT coverage areas with GPS centroids for automatic district detection.
-  /// Note: Delivery fares are custom-quoted per dispatch order (never fixed in the location picker).
+  /// Note: Delivery is paid by the customer directly to the rider on arrival
+  /// (Bolt / inDrive or our own rider); it is never charged in the app.
+  static const deliveryLineLabel = 'Paid to rider on arrival';
+  static const deliveryNotice =
+      'Delivery (Bolt / inDrive) is paid directly to the rider when your order arrives. '
+      'Estimated ₦1,500 – ₦3,500 depending on your area. We\'ll send you the rider\'s name, '
+      'phone number and exact fare before they arrive.';
+  static const deliveryConsent =
+      'I understand that I will pay the rider for delivery when my order arrives.';
   static const List<AbujaDistrict> abujaDistricts = [
     AbujaDistrict(id: 'wuse', name: 'Wuse 1 & 2', zone: 'Phase 1', estimatedHours: '1 - 2 hrs', lat: 9.0765, lng: 7.4760),
     AbujaDistrict(id: 'maitama', name: 'Maitama', zone: 'Phase 1', estimatedHours: '1 - 2 hrs', lat: 9.0882, lng: 7.4934),

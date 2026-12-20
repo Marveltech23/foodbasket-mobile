@@ -286,7 +286,7 @@ class AppState extends ChangeNotifier {
   Future<({bool ok, OrderModel? order, String? error})> placeOrder({
     required CustomerProfile customer,
     required String deliveryInstructions,
-    String paymentMethod = 'paystack_transfer',
+    String paymentMethod = 'monnify',
   }) async {
     if (cart.isEmpty) {
       return (ok: false, order: null, error: 'Your basket is empty.');
@@ -413,6 +413,24 @@ class AppState extends ChangeNotifier {
       await refreshTrackedActivity(silent: true);
       HapticFeedback.mediumImpact();
     }
+    return res;
+  }
+
+  Future<({bool ok, String? checkoutUrl, String? reference, String? redirectUrl, String? error})>
+      startMonnifyPayment(OrderModel order) {
+    return _service.startMonnifyPayment(
+      orderId: order.id,
+      phone: order.customerPhone,
+      email: order.customerEmail,
+    );
+  }
+
+  Future<({String status, String? error})> verifyMonnifyPayment({
+    required String reference,
+    required String orderId,
+  }) async {
+    final res = await _service.verifyMonnifyPayment(reference: reference, orderId: orderId);
+    await refreshTrackedActivity(silent: true);
     return res;
   }
 

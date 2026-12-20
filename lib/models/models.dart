@@ -278,6 +278,9 @@ class AssignedRiderModel {
   final String? eta;
   final String? dispatchNote;
 
+  /// Delivery fare the customer pays this rider directly on arrival (NGN).
+  final int? riderFare;
+
   const AssignedRiderModel({
     required this.name,
     required this.phone,
@@ -285,6 +288,7 @@ class AssignedRiderModel {
     this.vehiclePlate,
     this.eta,
     this.dispatchNote,
+    this.riderFare,
   });
 
   factory AssignedRiderModel.fromJson(Map<String, dynamic> json) => AssignedRiderModel(
@@ -294,6 +298,7 @@ class AssignedRiderModel {
         vehiclePlate: json['vehiclePlate']?.toString(),
         eta: json['eta']?.toString(),
         dispatchNote: json['dispatchNote']?.toString(),
+        riderFare: num.tryParse('${json['riderFare'] ?? ''}')?.round(),
       );
 }
 
@@ -431,8 +436,14 @@ class CustomQuotationModel {
       requestId: (row['request_id'] ?? '').toString(),
       status: (row['status'] ?? 'awaiting_customer_approval').toString(),
       itemsSubtotal: (num.tryParse('${row['items_subtotal'] ?? 0}') ?? 0).round(),
-      deliveryFee: (num.tryParse('${row['delivery_fee'] ?? 0}') ?? 0).round(),
-      totalPayable: (num.tryParse('${row['total_payable'] ?? 0}') ?? 0).round(),
+      // Delivery is paid to the rider on arrival: a quote still awaiting
+      // approval is charged for foodstuffs only (server migration 006).
+      deliveryFee: (row['status'] ?? 'awaiting_customer_approval') == 'awaiting_customer_approval'
+          ? 0
+          : (num.tryParse('${row['delivery_fee'] ?? 0}') ?? 0).round(),
+      totalPayable: (row['status'] ?? 'awaiting_customer_approval') == 'awaiting_customer_approval'
+          ? (num.tryParse('${row['items_subtotal'] ?? 0}') ?? 0).round()
+          : (num.tryParse('${row['total_payable'] ?? 0}') ?? 0).round(),
       staffNotes: row['staff_notes']?.toString(),
       items: rawItems,
     );
