@@ -1,0 +1,433 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+import 'package:geolocator/geolocator.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import '../config/app_config.dart';
+import '../models/models.dart';
+import '../services/supabase_service.dart';
+
+class AppState extends ChangeNotifier {
+  final SupabaseService _service;
+
+  AppState(this._service);
+
+  static const _kCartKey = 'fb_mobile_cart_v1';
+  static const _kProfileKey = 'fb_mobile_profile_v1';
+  static const _kDistrictKey = 'fb_mobile_district_v1';
+  static const _kLocationConfirmedKey = 'fb_mobile_loc_confirmed_v1';
+  static const _kOrderIdsKey = 'fb_mobile_tracked_orders_v1';
+  static const _kRequestIdsKey = 'fb_mobile_tracked_requests_v1';
+
+  bool isLoadingCatalog = true;
+  String? catalogError;
+  List<CategoryModel> categories = const [];
+  List<ProductModel> products = const [];
+
+  AbujaDistrict selectedDistrict = AppConfig.abujaDistricts.first;
+  bool isLocationConfirmed = false;
+  bool isDetectingLocation = false;
+
+  List<CartItemModel> cart = [];
+  CustomerProfile? customerProfile;
+
+  List<OrderModel> orders = [];
+  List<CustomShoppingRequestModel> customRequests = [];
+  List<String> _trackedOrderIds = [];
+  List<String> _trackedRequestIds = [];
+  bool isSyncingOrders = false;
+
+  int currentTabIndex = 0;
+  String? shopCategoryFilter;
+  String shopSearchQuery = '';
+
+  Timer? _pollTimer;
+
+  int get cartItemCount => cart.fold(0, (sum, i) => sum + i.quantity);
+  int get cartSubtotal => cart.fold(0, (sum, i) => sum + i.lineSubtotal);
+
+  int get activeOrderCount =>
+      orders.where((o) => o.orderStatus != 'delivered' && o.orderStatus != 'cancelled').length;
+
+  int get pendingQuotationCount => customRequests
+      .where((r) => r.status == 'quotation_ready' && r.quotation?.status == 'awaiting_customer_approval')
+      .length;
+
+  Future<void> initialize() async {
+    await _restoreLocalState();
+    await Future.wait([
+      refreshCatalog(),
+      refreshTrackedActivity(silent: true),
+    ]);
+
+    // Lightweight 45-second background sync while customer has active orders or custom lists
+    _pollTimer?.cancel();
+    _pollTimer = Timer.periodic(const Duration(seconds: 45), (_) {
+      if (_trackedOrderIds.isNotEmpty || _trackedRequestIds.isNotEmpty) {
+        refreshTrackedActivity(silent: true);
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _pollTimer?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _restoreLocalState() async {
+    final prefs = await SharedPreferences.getInstance();
+    final savedDistId = prefs.getString(_kDistrictKey);
+    if (savedDistId != null) {
+      selectedDistrict = AppConfig.abujaDistricts.firstWhere(
+        (d) => d.id == savedDistId,
+        orElse: () => AppConfig.abujaDistricts.first,
+      );
+    }
+    isLocationConfirmed = prefs.getBool(_kLocationConfirmedKey) ?? false;
+
+    final rawCart = prefs.getString(_kCartKey);
+    if (rawCart != null) {
+      try {
+        final decoded = jsonDecode(rawCart) as List<dynamic>;
+        cart = decoded.map((e) => CartItemModel.fromJson(Map<String, dynamic>.from(e as Map))).toList();
+      } catch (_) {}
+    }
+
+    final rawProfile = prefs.getString(_kProfileKey);
+    if (rawProfile != null) {
+      try {
+        customerProfile = CustomerProfile.fromJson(Map<String, dynamic>.from(jsonDecode(rawProfile) as Map));
+      } catch (_) {}
+    }
+
+    _trackedOrderIds = prefs.getStringList(_kOrderIdsKey) ?? [];
+    _trackedRequestIds = prefs.getStringList(_kRequestIdsKey) ?? [];
+    notifyListeners();
+  }
+
+  Future<void> refreshCatalog() async {
+    isLoadingCatalog = true;
+    catalogError = null;
+    notifyListeners();
+    try {
+      final results = await Future.wait([
+        _service.fetchCategories(),
+        _service.fetchProducts(),
+      ]);
+      categories = results[0] as List<CategoryModel>;
+      products = results[1] as List<ProductModel>;
+      catalogError = null;
+    } catch (_) {
+      catalogError = 'Could not load fresh foodstuffs. Pull down to retry.';
+    } finally {
+      isLoadingCatalog = false;
+      notifyListeners();
+    }
+  }
+
+  void setTab(int index, {String? categoryId}) {
+    currentTabIndex = index;
+    if (categoryId != null) {
+      shopCategoryFilter = categoryId;
+    }
+    notifyListeners();
+  }
+
+  void setShopCategoryFilter(String? categoryId) {
+    shopCategoryFilter = categoryId;
+    notifyListeners();
+  }
+
+  void setShopSearchQuery(String query) {
+    shopSearchQuery = query;
+    notifyListeners();
+  }
+
+  Future<void> confirmDistrict(AbujaDistrict district) async {
+    selectedDistrict = district;
+    isLocationConfirmed = true;
+    notifyListeners();
+    HapticFeedback.selectionClick();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_kDistrictKey, district.id);
+    await prefs.setBool(_kLocationConfirmedKey, true);
+  }
+
+  Future<({bool ok, String message})> detectLocationDistrict() async {
+    isDetectingLocation = true;
+    notifyListeners();
+    try {
+      final serviceEnabled = await Geolocator.isLocationServiceEnabled();
+      if (!serviceEnabled) {
+        return (ok: false, message: 'Location services are off. Please select your Abuja area manually.');
+      }
+      var permission = await Geolocator.checkPermission();
+      if (permission == LocationPermission.denied) {
+        permission = await Geolocator.requestPermission();
+      }
+      if (permission == LocationPermission.denied || permission == LocationPermission.deniedForever) {
+        return (ok: false, message: 'Location permission denied. Pick your Abuja area from the list.');
+      }
+      final pos = await Geolocator.getCurrentPosition(
+        locationSettings: const LocationSettings(
+          accuracy: LocationAccuracy.medium,
+          timeLimit: Duration(seconds: 10),
+        ),
+      );
+      final nearest = AppConfig.findNearestDistrict(pos.latitude, pos.longitude);
+      await confirmDistrict(nearest);
+      return (ok: true, message: 'Confirmed location: ${nearest.name}');
+    } catch (_) {
+      return (ok: false, message: 'Could not detect GPS location. Select your Abuja area manually.');
+    } finally {
+      isDetectingLocation = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> addToCart(
+    ProductModel product,
+    ProductVariantModel variant, {
+    int quantity = 1,
+    String? specialInstructions,
+  }) async {
+    final safeQty = quantity.clamp(1, 500);
+    final idx = cart.indexWhere((i) => i.productId == product.id && i.variantId == variant.id);
+    if (idx >= 0) {
+      final nextQty = (cart[idx].quantity + safeQty).clamp(1, 500);
+      cart[idx] = cart[idx].copyWith(
+        quantity: nextQty,
+        specialInstructions: specialInstructions ?? cart[idx].specialInstructions,
+      );
+    } else {
+      cart.add(
+        CartItemModel(
+          productId: product.id,
+          variantId: variant.id,
+          productName: product.name,
+          variantName: variant.name,
+          unit: variant.unit,
+          unitPrice: variant.price,
+          quantity: safeQty,
+          image: product.image,
+          specialInstructions: specialInstructions,
+        ),
+      );
+    }
+    HapticFeedback.lightImpact();
+    notifyListeners();
+    await _persistCart();
+  }
+
+  Future<void> updateCartQuantity(String productId, String variantId, int nextQty) async {
+    if (nextQty <= 0) {
+      cart.removeWhere((i) => i.productId == productId && i.variantId == variantId);
+    } else {
+      final idx = cart.indexWhere((i) => i.productId == productId && i.variantId == variantId);
+      if (idx >= 0) {
+        cart[idx] = cart[idx].copyWith(quantity: nextQty.clamp(1, 500));
+      }
+    }
+    notifyListeners();
+    await _persistCart();
+  }
+
+  Future<void> clearCart() async {
+    cart = [];
+    notifyListeners();
+    await _persistCart();
+  }
+
+  Future<void> _persistCart() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_kCartKey, jsonEncode(cart.map((e) => e.toJson()).toList()));
+  }
+
+  Future<void> saveCustomerProfile(CustomerProfile profile) async {
+    customerProfile = profile;
+    final matchedDistrict = AppConfig.abujaDistricts.where(
+      (d) => d.name.toLowerCase() == profile.district.trim().toLowerCase(),
+    );
+    if (matchedDistrict.isNotEmpty) {
+      selectedDistrict = matchedDistrict.first;
+      isLocationConfirmed = true;
+    }
+    notifyListeners();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_kProfileKey, jsonEncode(profile.toJson()));
+    if (matchedDistrict.isNotEmpty) {
+      await prefs.setString(_kDistrictKey, selectedDistrict.id);
+      await prefs.setBool(_kLocationConfirmedKey, true);
+    }
+  }
+
+  Future<void> _rememberTrackedOrder(OrderModel order) async {
+    final next = {order.id, order.orderNumber, ..._trackedOrderIds}.take(25).toList();
+    _trackedOrderIds = next;
+    orders = [order, ...orders.where((o) => o.id != order.id)];
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setStringList(_kOrderIdsKey, _trackedOrderIds);
+    notifyListeners();
+  }
+
+  Future<void> _rememberTrackedRequest(CustomShoppingRequestModel req) async {
+    final next = {req.id, req.requestNumber, ..._trackedRequestIds}.take(25).toList();
+    _trackedRequestIds = next;
+    customRequests = [req, ...customRequests.where((r) => r.id != req.id)];
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setStringList(_kRequestIdsKey, _trackedRequestIds);
+    notifyListeners();
+  }
+
+  Future<({bool ok, OrderModel? order, String? error})> placeOrder({
+    required CustomerProfile customer,
+    required String deliveryInstructions,
+    String paymentMethod = 'paystack_transfer',
+  }) async {
+    if (cart.isEmpty) {
+      return (ok: false, order: null, error: 'Your basket is empty.');
+    }
+    final res = await _service.createVerifiedOrder(
+      customer: customer,
+      items: cart,
+      deliveryInstructions: deliveryInstructions,
+      paymentMethod: paymentMethod,
+    );
+    if (res.ok && res.order != null) {
+      await saveCustomerProfile(customer);
+      await _rememberTrackedOrder(res.order!);
+      await clearCart();
+      HapticFeedback.mediumImpact();
+    }
+    return res;
+  }
+
+  Future<({bool ok, CustomShoppingRequestModel? request, String? error})> submitCustomList({
+    required CustomerProfile customer,
+    required List<Map<String, dynamic>> items,
+    String? additionalInstructions,
+    String? sanitizedPhotoDataUrl,
+  }) async {
+    final res = await _service.submitCustomRequest(
+      customer: customer,
+      items: items,
+      additionalInstructions: additionalInstructions,
+      sanitizedPhotoDataUrl: sanitizedPhotoDataUrl,
+    );
+    if (res.ok && res.request != null) {
+      await saveCustomerProfile(customer);
+      await _rememberTrackedRequest(res.request!);
+      HapticFeedback.mediumImpact();
+    }
+    return res;
+  }
+
+  Future<void> refreshTrackedActivity({bool silent = false}) async {
+    if (_trackedOrderIds.isEmpty && _trackedRequestIds.isEmpty) return;
+    if (!silent) {
+      isSyncingOrders = true;
+      notifyListeners();
+    }
+    try {
+      final prevStatuses = {for (final o in orders) o.id: o.orderStatus};
+      final prevQuoteReady = pendingQuotationCount;
+
+      final fetchedOrders = await _service.fetchTrackedOrders(_trackedOrderIds);
+      final fetchedReqs = await _service.fetchTrackedCustomRequests(_trackedRequestIds);
+
+      if (fetchedOrders.isNotEmpty) orders = fetchedOrders;
+      if (fetchedReqs.isNotEmpty) customRequests = fetchedReqs;
+
+      // Subtle haptic alert if any order stage changed or a new quotation arrived
+      final statusChanged = orders.any((o) => prevStatuses[o.id] != null && prevStatuses[o.id] != o.orderStatus);
+      if (statusChanged || pendingQuotationCount > prevQuoteReady) {
+        HapticFeedback.heavyImpact();
+      }
+    } catch (_) {
+      // Offline resilient — preserve last known orders silently
+    } finally {
+      isSyncingOrders = false;
+      notifyListeners();
+    }
+  }
+
+  Future<({bool found, String message})> restoreByPhoneAndEmail(String phone, String email) async {
+    isSyncingOrders = true;
+    notifyListeners();
+    try {
+      final res = await _service.restoreCustomerHistory(phone, email);
+      if (res.error != null) {
+        return (found: false, message: res.error!);
+      }
+      if (!res.found) {
+        return (found: false, message: 'No previous orders or custom lists matched that phone and email.');
+      }
+      if (res.profile != null) {
+        await saveCustomerProfile(res.profile!);
+      }
+      if (res.orders.isNotEmpty) {
+        orders = res.orders;
+        _trackedOrderIds = {
+          ...res.orders.map((o) => o.id),
+          ...res.orders.map((o) => o.orderNumber),
+          ..._trackedOrderIds,
+        }.take(25).toList();
+      }
+      if (res.requests.isNotEmpty) {
+        customRequests = res.requests;
+        _trackedRequestIds = {
+          ...res.requests.map((r) => r.id),
+          ...res.requests.map((r) => r.requestNumber),
+          ..._trackedRequestIds,
+        }.take(25).toList();
+      }
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setStringList(_kOrderIdsKey, _trackedOrderIds);
+      await prefs.setStringList(_kRequestIdsKey, _trackedRequestIds);
+      return (
+        found: true,
+        message: 'Restored ${res.orders.length} order(s) and ${res.requests.length} custom list(s).',
+      );
+    } finally {
+      isSyncingOrders = false;
+      notifyListeners();
+    }
+  }
+
+  Future<({bool ok, OrderModel? order, String? error})> approveQuotation(CustomShoppingRequestModel req) async {
+    final quote = req.quotation;
+    if (quote == null) {
+      return (ok: false, order: null, error: 'Quotation not ready yet.');
+    }
+    final res = await _service.approveQuotationAndCreateOrder(
+      quotationId: quote.id,
+      phone: req.phone,
+      email: req.email,
+    );
+    if (res.ok && res.order != null) {
+      await _rememberTrackedOrder(res.order!);
+      await refreshTrackedActivity(silent: true);
+      HapticFeedback.mediumImpact();
+    }
+    return res;
+  }
+
+  Future<bool> declineQuotation(CustomShoppingRequestModel req) async {
+    final quote = req.quotation;
+    if (quote == null) return false;
+    final ok = await _service.declineQuotation(
+      requestId: req.id,
+      quotationId: quote.id,
+      phone: req.phone,
+      email: req.email,
+    );
+    if (ok) {
+      await refreshTrackedActivity(silent: true);
+    }
+    return ok;
+  }
+}
