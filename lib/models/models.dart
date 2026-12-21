@@ -322,6 +322,10 @@ class OrderModel {
   final List<OrderStatusEvent> statusHistory;
   final AssignedRiderModel? assignedRider;
 
+  /// Status-only row from the public tracker: the server leaves out personal
+  /// details unless the customer's phone number is sent (migration 007).
+  final bool isLimited;
+
   const OrderModel({
     required this.id,
     required this.orderNumber,
@@ -341,7 +345,34 @@ class OrderModel {
     required this.items,
     required this.statusHistory,
     this.assignedRider,
+    this.isLimited = false,
   });
+
+  /// Keeps the personal details [prev] already has when this row is limited.
+  OrderModel mergedWith(OrderModel? prev) {
+    if (!isLimited || prev == null) return this;
+    return OrderModel(
+      id: id,
+      orderNumber: orderNumber,
+      createdAt: createdAt,
+      customerName: prev.customerName,
+      customerPhone: prev.customerPhone,
+      customerEmail: prev.customerEmail,
+      deliveryAddress: prev.deliveryAddress,
+      district: district.isNotEmpty ? district : prev.district,
+      subtotal: subtotal,
+      deliveryFee: deliveryFee,
+      total: total,
+      paymentStatus: paymentStatus,
+      orderStatus: orderStatus,
+      deliveryPin: prev.deliveryPin,
+      isCustomListOrder: isCustomListOrder,
+      items: items,
+      statusHistory: statusHistory,
+      assignedRider: prev.assignedRider,
+      isLimited: prev.isLimited,
+    );
+  }
 
   factory OrderModel.fromDb(Map<String, dynamic> row) {
     final rawItems = (row['order_items'] as List<dynamic>? ?? [])
@@ -372,6 +403,7 @@ class OrderModel {
       assignedRider: rawRider is Map && (rawRider['name'] ?? '').toString().isNotEmpty
           ? AssignedRiderModel.fromJson(Map<String, dynamic>.from(rawRider))
           : null,
+      isLimited: row['limited'] == true,
     );
   }
 }
@@ -465,6 +497,9 @@ class CustomShoppingRequestModel {
   final List<Map<String, dynamic>> items;
   final CustomQuotationModel? quotation;
 
+  /// Status-only row from the public tracker (see [OrderModel.isLimited]).
+  final bool isLimited;
+
   const CustomShoppingRequestModel({
     required this.id,
     required this.requestNumber,
@@ -479,7 +514,29 @@ class CustomShoppingRequestModel {
     this.additionalInstructions,
     required this.items,
     this.quotation,
+    this.isLimited = false,
   });
+
+  /// Keeps the personal details [prev] already has when this row is limited.
+  CustomShoppingRequestModel mergedWith(CustomShoppingRequestModel? prev) {
+    if (!isLimited || prev == null) return this;
+    return CustomShoppingRequestModel(
+      id: id,
+      requestNumber: requestNumber,
+      createdAt: createdAt,
+      customerName: prev.customerName,
+      phone: prev.phone,
+      email: prev.email,
+      deliveryAddress: prev.deliveryAddress,
+      district: district.isNotEmpty ? district : prev.district,
+      status: status,
+      linkedOrderNumber: linkedOrderNumber,
+      additionalInstructions: prev.additionalInstructions,
+      items: items,
+      quotation: quotation,
+      isLimited: prev.isLimited,
+    );
+  }
 
   factory CustomShoppingRequestModel.fromDb(Map<String, dynamic> row) {
     final quotes = (row['custom_quotations'] as List<dynamic>? ?? [])
@@ -502,6 +559,7 @@ class CustomShoppingRequestModel {
           .map((e) => Map<String, dynamic>.from(e as Map))
           .toList(),
       quotation: quotes.isNotEmpty ? CustomQuotationModel.fromDb(quotes.first) : null,
+      isLimited: row['limited'] == true,
     );
   }
 }

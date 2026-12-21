@@ -50,10 +50,10 @@ class _FakeSupabaseService extends SupabaseService {
       ];
 
   @override
-  Future<List<OrderModel>> fetchTrackedOrders(List<String> ids) async => const [];
+  Future<List<OrderModel>> fetchTrackedOrders(List<String> ids, {List<String> phones = const []}) async => const [];
 
   @override
-  Future<List<CustomShoppingRequestModel>> fetchTrackedCustomRequests(List<String> ids) async => const [];
+  Future<List<CustomShoppingRequestModel>> fetchTrackedCustomRequests(List<String> ids, {List<String> phones = const []}) async => const [];
 
   @override
   Future<

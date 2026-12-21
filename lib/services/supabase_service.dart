@@ -143,21 +143,29 @@ class SupabaseService {
     }
   }
 
-  Future<List<OrderModel>> fetchTrackedOrders(List<String> identifiers) async {
+  Future<List<OrderModel>> fetchTrackedOrders(List<String> identifiers, {List<String> phones = const []}) async {
     if (identifiers.isEmpty) return const [];
     final data = await _client.rpc(
       'get_tracked_orders',
-      params: {'p_identifiers': identifiers.take(25).toList()},
+      // Migration 007: personal details come back only with the owner's phone.
+      params: {
+        'p_identifiers': identifiers.take(25).toList(),
+        'p_phones': phones.take(5).toList(),
+      },
     );
     if (data is! List) return const [];
     return data.map((e) => OrderModel.fromDb(Map<String, dynamic>.from(e as Map))).toList();
   }
 
-  Future<List<CustomShoppingRequestModel>> fetchTrackedCustomRequests(List<String> identifiers) async {
+  Future<List<CustomShoppingRequestModel>> fetchTrackedCustomRequests(List<String> identifiers, {List<String> phones = const []}) async {
     if (identifiers.isEmpty) return const [];
     final data = await _client.rpc(
       'get_tracked_custom_requests',
-      params: {'p_identifiers': identifiers.take(25).toList()},
+      // Migration 007: personal details come back only with the owner's phone.
+      params: {
+        'p_identifiers': identifiers.take(25).toList(),
+        'p_phones': phones.take(5).toList(),
+      },
     );
     if (data is! List) return const [];
     return data

@@ -21,6 +21,7 @@ class AppState extends ChangeNotifier {
   static const _kLocationConfirmedKey = 'fb_mobile_loc_confirmed_v1';
   static const _kOrderIdsKey = 'fb_mobile_tracked_orders_v1';
   static const _kRequestIdsKey = 'fb_mobile_tracked_requests_v1';
+  static const _kKnownPhonesKey = 'fb_mobile_known_phones_v1';
 
   bool isLoadingCatalog = true;
   String? catalogError;
@@ -106,6 +107,7 @@ class AppState extends ChangeNotifier {
 
     _trackedOrderIds = prefs.getStringList(_kOrderIdsKey) ?? [];
     _trackedRequestIds = prefs.getStringList(_kRequestIdsKey) ?? [];
+    _knownPhones = prefs.getStringList(_kKnownPhonesKey) ?? [];
     notifyListeners();
   }
 
@@ -265,7 +267,30 @@ class AppState extends ChangeNotifier {
     }
   }
 
+  // Phone numbers used on this device for orders and lists. Sent with tracking
+  // lookups so the server returns full details (migration 007).
+  List<String> _knownPhones = [];
+
+  List<String> get _phonesForLookup {
+    final out = <String>[];
+    for (final p in [customerProfile?.phone, ..._knownPhones]) {
+      final v = (p ?? '').trim();
+      if (v.isNotEmpty && !out.contains(v)) out.add(v);
+      if (out.length >= 5) break;
+    }
+    return out;
+  }
+
+  Future<void> _rememberPhone(String phone) async {
+    final v = phone.trim();
+    if (v.isEmpty) return;
+    _knownPhones = [v, ..._knownPhones.where((p) => p != v)].take(5).toList();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setStringList(_kKnownPhonesKey, _knownPhones);
+  }
+
   Future<void> _rememberTrackedOrder(OrderModel order) async {
+    await _rememberPhone(order.customerPhone);
     final next = {order.id, order.orderNumber, ..._trackedOrderIds}.take(25).toList();
     _trackedOrderIds = next;
     orders = [order, ...orders.where((o) => o.id != order.id)];
@@ -275,6 +300,7 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> _rememberTrackedRequest(CustomShoppingRequestModel req) async {
+    await _rememberPhone(req.phone);
     final next = {req.id, req.requestNumber, ..._trackedRequestIds}.take(25).toList();
     _trackedRequestIds = next;
     customRequests = [req, ...customRequests.where((r) => r.id != req.id)];
@@ -336,8 +362,15 @@ class AppState extends ChangeNotifier {
       final prevStatuses = {for (final o in orders) o.id: o.orderStatus};
       final prevQuoteReady = pendingQuotationCount;
 
-      final fetchedOrders = await _service.fetchTrackedOrders(_trackedOrderIds);
-      final fetchedReqs = await _service.fetchTrackedCustomRequests(_trackedRequestIds);
+      final phones = _phonesForLookup;
+      final prevOrders = {for (final o in orders) o.id: o};
+      final prevReqs = {for (final r in customRequests) r.id: r};
+      final fetchedOrders = (await _service.fetchTrackedOrders(_trackedOrderIds, phones: phones))
+          .map((o) => o.mergedWith(prevOrders[o.id]))
+          .toList();
+      final fetchedReqs = (await _service.fetchTrackedCustomRequests(_trackedRequestIds, phones: phones))
+          .map((r) => r.mergedWith(prevReqs[r.id]))
+          .toList();
 
       if (fetchedOrders.isNotEmpty) orders = fetchedOrders;
       if (fetchedReqs.isNotEmpty) customRequests = fetchedReqs;
@@ -369,6 +402,7 @@ class AppState extends ChangeNotifier {
       if (res.profile != null) {
         await saveCustomerProfile(res.profile!);
       }
+      await _rememberPhone(phone);
       if (res.orders.isNotEmpty) {
         orders = res.orders;
         _trackedOrderIds = {
