@@ -6,7 +6,8 @@ import '../models/models.dart';
 import '../state/app_state.dart';
 import '../theme/app_theme.dart';
 import '../utils/security_utils.dart';
-import 'monnify_payment.dart';
+import '../utils/support_chat.dart';
+import 'payment_page.dart';
 
 class OrdersScreen extends StatefulWidget {
   final AppState state;
@@ -60,14 +61,10 @@ class _OrdersScreenState extends State<OrdersScreen> {
   Future<void> _launchCall(String phone) async {
     final digits = phone.replaceAll(RegExp(r'[^0-9+]'), '');
     final uri = Uri(scheme: 'tel', path: digits);
-    if (await canLaunchUrl(uri)) await launchUrl(uri);
-  }
-
-  Future<void> _launchWhatsApp(String phone, String text) async {
-    final normalized = SecurityUtils.normalizeNigerianPhoneForWhatsApp(phone);
-    final uri = Uri.parse('https://wa.me/$normalized?text=${Uri.encodeComponent(text)}');
-    if (await canLaunchUrl(uri)) {
-      await launchUrl(uri, mode: LaunchMode.externalApplication);
+    try {
+      await launchUrl(uri);
+    } catch (_) {
+      // No phone app on this device; the number is shown on screen.
     }
   }
 
@@ -148,7 +145,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
                         Row(
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
-                            const Text('Foodstuffs Subtotal', style: TextStyle(fontSize: 13)),
+                            const Text('Items', style: TextStyle(fontSize: 13)),
                             Text(SecurityUtils.formatNaira(quote.itemsSubtotal),
                                 style: const TextStyle(fontWeight: FontWeight.w600)),
                           ],
@@ -212,7 +209,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
                                   return;
                                 }
                                 if (!mounted) return;
-                                await payForOrderWithMonnify(context, widget.state, res.order!);
+                                await payForOrder(context, widget.state, res.order!);
                               },
                         child: busy
                             ? const SizedBox(
@@ -425,9 +422,8 @@ class _OrdersScreenState extends State<OrdersScreen> {
                         ),
                         const SizedBox(height: 4),
                         Text(
-                          order.deliveryFee > 0
-                              ? '${order.district} · Total: ${SecurityUtils.formatNaira(order.total)}'
-                              : '${order.district} · ${order.paymentStatus == 'paid' ? 'Paid' : 'To pay'}: ${SecurityUtils.formatNaira(order.total)} (foodstuffs) · Delivery paid to rider',
+                          '${order.district} · ${order.paymentStatus == 'paid' ? 'Paid' : 'To pay'}: ${SecurityUtils.formatNaira(order.total)}'
+                          '${order.deliveryDate != null ? '\nDelivery: ${AppConfig.formatDeliveryDate(order.deliveryDate)}' : ''}',
                           style: const TextStyle(fontSize: 13, color: AppColors.inkSecondary),
                         ),
                         if (order.paymentStatus == 'pending' &&
@@ -437,7 +433,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
                           SizedBox(
                             width: double.infinity,
                             child: FilledButton.icon(
-                              onPressed: () => payForOrderWithMonnify(context, widget.state, order),
+                              onPressed: () => payForOrder(context, widget.state, order),
                               icon: const Icon(Icons.lock_outline, size: 18),
                               label: Text('Pay now · ${SecurityUtils.formatNaira(order.total)}'),
                             ),
@@ -536,12 +532,6 @@ class _OrdersScreenState extends State<OrdersScreen> {
                                           'ETA: ${order.assignedRider!.eta}',
                                           style: const TextStyle(fontSize: 12, color: AppColors.inkMuted),
                                         ),
-                                      if (order.deliveryFee <= 0 &&
-                                          (order.assignedRider!.riderFare ?? 0) > 0)
-                                        Text(
-                                          'Delivery fare: pay the rider ${SecurityUtils.formatNaira(order.assignedRider!.riderFare!)} on arrival',
-                                          style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
-                                        ),
                                     ],
                                   ),
                                 ),
@@ -589,10 +579,8 @@ class _OrdersScreenState extends State<OrdersScreen> {
                     icon: const Icon(Icons.phone_outlined, color: AppColors.brand),
                   ),
                   IconButton(
-                    onPressed: () => _launchWhatsApp(
-                      AppConfig.supportWhatsAppDigits,
-                      'Hello Food Basket Abuja, I need help with my order.',
-                    ),
+                    onPressed: () => openSupportChat(context),
+                    tooltip: 'Chat with support',
                     icon: const Icon(Icons.chat_outlined, color: AppColors.brand),
                   ),
                 ],

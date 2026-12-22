@@ -2,7 +2,6 @@ class AbujaDistrict {
   final String id;
   final String name;
   final String zone;
-  final String estimatedHours;
   final double lat;
   final double lng;
 
@@ -10,7 +9,6 @@ class AbujaDistrict {
     required this.id,
     required this.name,
     required this.zone,
-    required this.estimatedHours,
     required this.lat,
     required this.lng,
   });
@@ -278,8 +276,6 @@ class AssignedRiderModel {
   final String? eta;
   final String? dispatchNote;
 
-  /// Delivery fare the customer pays this rider directly on arrival (NGN).
-  final int? riderFare;
 
   const AssignedRiderModel({
     required this.name,
@@ -288,7 +284,6 @@ class AssignedRiderModel {
     this.vehiclePlate,
     this.eta,
     this.dispatchNote,
-    this.riderFare,
   });
 
   factory AssignedRiderModel.fromJson(Map<String, dynamic> json) => AssignedRiderModel(
@@ -298,7 +293,7 @@ class AssignedRiderModel {
         vehiclePlate: json['vehiclePlate']?.toString(),
         eta: json['eta']?.toString(),
         dispatchNote: json['dispatchNote']?.toString(),
-        riderFare: num.tryParse('${json['riderFare'] ?? ''}')?.round(),
+
       );
 }
 
@@ -321,6 +316,9 @@ class OrderModel {
   final List<OrderItemModel> items;
   final List<OrderStatusEvent> statusHistory;
   final AssignedRiderModel? assignedRider;
+
+  /// YYYY-MM-DD, set by the server once payment is confirmed.
+  final String? deliveryDate;
 
   /// Status-only row from the public tracker: the server leaves out personal
   /// details unless the customer's phone number is sent (migration 007).
@@ -345,6 +343,7 @@ class OrderModel {
     required this.items,
     required this.statusHistory,
     this.assignedRider,
+    this.deliveryDate,
     this.isLimited = false,
   });
 
@@ -370,6 +369,7 @@ class OrderModel {
       items: items,
       statusHistory: statusHistory,
       assignedRider: prev.assignedRider,
+      deliveryDate: deliveryDate,
       isLimited: prev.isLimited,
     );
   }
@@ -403,6 +403,7 @@ class OrderModel {
       assignedRider: rawRider is Map && (rawRider['name'] ?? '').toString().isNotEmpty
           ? AssignedRiderModel.fromJson(Map<String, dynamic>.from(rawRider))
           : null,
+      deliveryDate: row['delivery_date']?.toString(),
       isLimited: row['limited'] == true,
     );
   }
@@ -468,8 +469,8 @@ class CustomQuotationModel {
       requestId: (row['request_id'] ?? '').toString(),
       status: (row['status'] ?? 'awaiting_customer_approval').toString(),
       itemsSubtotal: (num.tryParse('${row['items_subtotal'] ?? 0}') ?? 0).round(),
-      // Delivery is paid to the rider on arrival: a quote still awaiting
-      // approval is charged for foodstuffs only (server migration 006).
+      // Delivery is free: a quote still awaiting approval is charged for its
+      // items only.
       deliveryFee: (row['status'] ?? 'awaiting_customer_approval') == 'awaiting_customer_approval'
           ? 0
           : (num.tryParse('${row['delivery_fee'] ?? 0}') ?? 0).round(),

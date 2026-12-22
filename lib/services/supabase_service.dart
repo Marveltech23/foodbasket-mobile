@@ -23,13 +23,24 @@ class SupabaseService {
         .toList();
   }
 
+  /// The owner's minimum order, or null when it cannot be loaded.
+  Future<int?> fetchMinOrder() async {
+    try {
+      final data = await _client.rpc('get_store_info');
+      final value = data is Map ? num.tryParse('${data['minOrder']}') : null;
+      return value?.round();
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// Creates an order via the server-authoritative `create_verified_order` RPC
   /// (prices, subtotals, and CSPRNG 4-digit delivery PIN are calculated exclusively on Postgres).
   Future<({bool ok, OrderModel? order, String? error})> createVerifiedOrder({
     required CustomerProfile customer,
     required List<CartItemModel> items,
     required String deliveryInstructions,
-    String paymentMethod = 'monnify',
+    String paymentMethod = 'paystack',
     bool marketingOptIn = true,
   }) async {
     try {
@@ -241,7 +252,7 @@ class SupabaseService {
     required String quotationId,
     required String phone,
     required String email,
-    String paymentMethod = 'monnify',
+    String paymentMethod = 'paystack',
   }) async {
     try {
       final data = await _client.rpc(
@@ -262,19 +273,24 @@ class SupabaseService {
     }
   }
 
-  /// Asks the server (monnify-init edge function) to open a Monnify checkout
+  /// Asks the server (paystack-init edge function) to open a Paystack checkout
   /// for an unpaid order. The server checks the order belongs to this phone +
   /// email and charges the order total stored in the database.
   Future<({bool ok, String? checkoutUrl, String? reference, String? redirectUrl, String? error})>
-      startMonnifyPayment({
+      startPayment({
     required String orderId,
     required String phone,
     required String email,
   }) async {
     try {
       final res = await _client.functions.invoke(
-        'monnify-init',
-        body: {'orderId': orderId, 'phone': phone.trim(), 'email': email.trim().toLowerCase()},
+        'paystack-init',
+        body: {
+          'orderId': orderId,
+          'phone': phone.trim(),
+          'email': email.trim().toLowerCase(),
+          'channel': 'mobile_app',
+        },
       );
       final data = res.data;
       if (data is Map && data['ok'] == true && data['checkoutUrl'] is String) {
@@ -308,29 +324,26 @@ class SupabaseService {
     }
   }
 
-  /// Confirms a Monnify payment server-side (verify-monnify edge function).
-  /// Returns 'paid', 'pending' (e.g. a bank transfer still arriving) or 'failed'.
-  Future<({String status, String? error})> verifyMonnifyPayment({
+  /// Asks the server (verify-paystack) to confirm a payment with Paystack.
+  /// Returns 'paid', 'pending', 'failed' or 'review'. If we cannot get an
+  /// answer it is 'pending', never 'failed': the money may have arrived.
+  Future<({String status, String? error})> verifyPayment({
     required String reference,
     required String orderId,
   }) async {
     try {
       final res = await _client.functions.invoke(
-        'verify-monnify',
+        'verify-paystack',
         body: {'reference': reference, 'orderId': orderId},
       );
       final data = res.data;
-      if (data is Map && data['ok'] == true) return (status: 'paid', error: null);
-      if (data is Map && data['pending'] == true) return (status: 'pending', error: null);
-      return (status: 'failed', error: data is Map ? data['error']?.toString() : null);
-    } on FunctionException catch (err) {
-      final details = err.details;
+      final status = data is Map ? data['status']?.toString() : null;
       return (
-        status: 'failed',
-        error: details is Map ? details['error']?.toString() : 'Could not confirm payment yet.',
+        status: const {'paid', 'failed', 'review'}.contains(status) ? status! : 'pending',
+        error: data is Map ? data['error']?.toString() : null,
       );
-    } catch (err) {
-      return (status: 'failed', error: _friendlyError(err));
+    } catch (_) {
+      return (status: 'pending', error: null);
     }
   }
 
@@ -359,6 +372,10 @@ class SupabaseService {
   }
 
   String _friendlyError(Object err) {
+    // Written by our server for customers to read.
+    if (err is PostgrestException && RegExp(r'^(The minimum order is|Please refresh the page)').hasMatch(err.message)) {
+      return err.message;
+    }
     final msg = err.toString();
     if (msg.contains('Rate limit')) {
       return 'Too many requests in a short time. Please wait a moment and try again.';

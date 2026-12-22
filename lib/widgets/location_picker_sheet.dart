@@ -5,7 +5,7 @@ import '../state/app_state.dart';
 import '../theme/app_theme.dart';
 
 /// Price-free Abuja Location Confirmation bottom sheet.
-/// Never displays delivery fees — the customer pays the rider directly on arrival.
+/// Delivery is free everywhere we deliver.
 Future<void> showLocationPickerSheet(BuildContext context, AppState state) {
   return showModalBottomSheet<void>(
     context: context,
@@ -63,7 +63,7 @@ Future<void> showLocationPickerSheet(BuildContext context, AppState state) {
                             ],
                           ),
                           const Text(
-                            'Select your Abuja delivery area. Delivery is paid to the rider on arrival.',
+                            'Select your Abuja delivery area. Delivery is free, every Wednesday and Saturday.',
                             style: TextStyle(fontSize: 13, color: AppColors.inkMuted),
                           ),
                           const SizedBox(height: 12),
@@ -140,7 +140,7 @@ Future<void> showLocationPickerSheet(BuildContext context, AppState state) {
                                           ),
                                           const SizedBox(height: 2),
                                           Text(
-                                            '${d.zone} · ${d.estimatedHours}',
+                                            d.zone,
                                             style: TextStyle(
                                               fontSize: 12,
                                               color: isSelected ? Colors.white70 : AppColors.inkMuted,

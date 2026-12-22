@@ -49,8 +49,33 @@ class _FakeSupabaseService extends SupabaseService {
         ),
       ];
 
+  int ordersCreated = 0;
+  bool paid = false;
+
+  OrderModel _order(String id) => OrderModel.fromDb({
+        'id': id,
+        'order_number': 'MB-$id',
+        'total': 36000,
+        'customer_phone': '08035550199',
+        'payment_status': paid ? 'paid' : 'pending',
+      });
+
   @override
-  Future<List<OrderModel>> fetchTrackedOrders(List<String> ids, {List<String> phones = const []}) async => const [];
+  Future<int?> fetchMinOrder() async => 35000;
+
+  @override
+  Future<({bool ok, OrderModel? order, String? error})> createVerifiedOrder({
+    required CustomerProfile customer,
+    required List<CartItemModel> items,
+    required String deliveryInstructions,
+    String paymentMethod = 'paystack',
+    bool marketingOptIn = true,
+  }) async =>
+      (ok: true, order: _order('ord-${++ordersCreated}'), error: null);
+
+  @override
+  Future<List<OrderModel>> fetchTrackedOrders(List<String> ids, {List<String> phones = const []}) async =>
+      ordersCreated == 0 ? const [] : [_order('ord-$ordersCreated')];
 
   @override
   Future<List<CustomShoppingRequestModel>> fetchTrackedCustomRequests(List<String> ids, {List<String> phones = const []}) async => const [];
@@ -184,10 +209,12 @@ void main() {
       expect(AppConfig.inferDistrictFromAddress('Unknown Street Nowhere'), isNull);
     });
 
-    test('returns valid operating status and delivery slots', () {
-      final status = AppConfig.getAbujaOperatingStatus();
-      expect(status.shortBanner, isNotEmpty);
-      expect(status.deliverySlots, isNotEmpty);
+    test('delivers on Wednesday and Saturday with 8 PM cut-offs two days before', () {
+      String next(String utc) => AppConfig.getDeliverySchedule(DateTime.parse(utc)).nextLabel;
+      expect(next('2026-12-21T18:59:00Z'), 'Wednesday, 23 December');
+      expect(next('2026-12-21T19:00:00Z'), 'Saturday, 26 December');
+      expect(next('2026-12-24T18:59:00Z'), 'Saturday, 26 December');
+      expect(next('2026-12-24T19:00:00Z'), 'Wednesday, 30 December');
     });
   });
 
@@ -243,6 +270,40 @@ void main() {
       state.dispose();
     });
 
+    test('enforces the minimum, reuses an unpaid order, and empties the basket only once paid', () async {
+      SharedPreferences.setMockInitialValues({});
+      final service = _FakeSupabaseService();
+      final state = AppState(service);
+      await state.refreshCatalog();
+      final product = state.products.first;
+      const customer = CustomerProfile(
+        name: 'Chidi Okafor',
+        phone: '08035550199',
+        email: 'chidi@example.com',
+        address: 'Plot 22, Aminu Kano Crescent',
+        district: 'Wuse 1 & 2',
+      );
+      Future<({bool ok, OrderModel? order, String? error})> place() =>
+          state.placeOrder(customer: customer, deliveryInstructions: '');
+
+      await state.addToCart(product, product.variants.first, quantity: 17);
+      final refused = await place();
+      expect(refused.ok, isFalse);
+      expect(refused.error, 'Add ₦1,000 more to check out.');
+      expect(service.ordersCreated, 0);
+
+      await state.addToCart(product, product.variants.first);
+      expect((await place()).ok, isTrue);
+      expect(state.cartItemCount, 18);
+      expect((await place()).order!.id, 'ord-1');
+      expect(service.ordersCreated, 1);
+
+      service.paid = true;
+      await state.refreshTrackedActivity(silent: true);
+      expect(state.cart, isEmpty);
+      state.dispose();
+    });
+
     test('restoreByPhoneAndEmail syncs customerProfile and selectedDistrict', () async {
       final state = AppState(_FakeSupabaseService());
       final res = await state.restoreByPhoneAndEmail('08031234567', 'amina@example.com');
@@ -267,7 +328,7 @@ void main() {
           landmark: 'Beside Banex Plaza',
         ),
       );
-      await state.addToCart(state.products.first, state.products.first.variants.first);
+      await state.addToCart(state.products.first, state.products.first.variants.first, quantity: 18);
 
       await tester.pumpWidget(FoodBasketApp(state: state));
       await tester.pumpAndSettle();

@@ -1,5 +1,7 @@
 import 'dart:math' as math;
 
+import 'package:intl/intl.dart';
+
 import '../models/models.dart';
 
 class AppConfig {
@@ -24,36 +26,43 @@ class AppConfig {
   static const String heroImageUrl =
       'https://gwkirywuejlnynvudzhf.supabase.co/storage/v1/object/public/catalog-images/hero/nigerian-foodstuffs-hero-6c983b16.jpg';
 
+  /// Live chat (tawk.to), from the widget link `https://embed.tawk.to/PROPERTY/WIDGET`.
+  /// Both IDs are public. Without them, chat opens WhatsApp instead.
+  static const _tawkPropertyId = String.fromEnvironment('TAWK_PROPERTY_ID');
+  static const _tawkWidgetId = String.fromEnvironment('TAWK_WIDGET_ID');
+  static Uri? get liveChatUri {
+    final id = RegExp(r'^[A-Za-z0-9]{6,40}$');
+    return id.hasMatch(_tawkPropertyId) && id.hasMatch(_tawkWidgetId)
+        ? Uri.https('tawk.to', '/chat/$_tawkPropertyId/$_tawkWidgetId')
+        : null;
+  }
+
+  /// Used until the owner's setting loads. The server enforces the real one.
+  static const defaultMinOrder = 35000;
+
+  static const deliveryLineLabel = 'Free';
+
   /// Abuja FCT coverage areas with GPS centroids for automatic district detection.
-  /// Note: Delivery is paid by the customer directly to the rider on arrival
-  /// (Bolt / inDrive or our own rider); it is never charged in the app.
-  static const deliveryLineLabel = 'Paid to rider on arrival';
-  static const deliveryNotice =
-      'Delivery (Bolt / inDrive) is paid directly to the rider when your order arrives. '
-      'Estimated ₦1,500 – ₦3,500 depending on your area. We\'ll send you the rider\'s name, '
-      'phone number and exact fare before they arrive.';
-  static const deliveryConsent =
-      'I understand that I will pay the rider for delivery when my order arrives.';
   static const List<AbujaDistrict> abujaDistricts = [
-    AbujaDistrict(id: 'wuse', name: 'Wuse 1 & 2', zone: 'Phase 1', estimatedHours: '1 - 2 hrs', lat: 9.0765, lng: 7.4760),
-    AbujaDistrict(id: 'maitama', name: 'Maitama', zone: 'Phase 1', estimatedHours: '1 - 2 hrs', lat: 9.0882, lng: 7.4934),
-    AbujaDistrict(id: 'garki', name: 'Garki 1 & 2', zone: 'Phase 1', estimatedHours: '1 - 2 hrs', lat: 9.0331, lng: 7.4892),
-    AbujaDistrict(id: 'asokoro', name: 'Asokoro', zone: 'Phase 1', estimatedHours: '1 - 2.5 hrs', lat: 9.0480, lng: 7.5240),
-    AbujaDistrict(id: 'central', name: 'Central Business District', zone: 'Central', estimatedHours: '1 - 2 hrs', lat: 9.0579, lng: 7.4951),
-    AbujaDistrict(id: 'utako-jabi', name: 'Utako & Jabi', zone: 'Phase 2', estimatedHours: '1 - 2 hrs', lat: 9.0695, lng: 7.4368),
-    AbujaDistrict(id: 'gwarinpa', name: 'Gwarinpa Estate', zone: 'Phase 2', estimatedHours: '2 - 3 hrs', lat: 9.1099, lng: 7.4042),
-    AbujaDistrict(id: 'katampe', name: 'Katampe & Mabushi', zone: 'Phase 2', estimatedHours: '1.5 - 2.5 hrs', lat: 9.0994, lng: 7.4563),
-    AbujaDistrict(id: 'wuye', name: 'Wuye', zone: 'Phase 2', estimatedHours: '1 - 2 hrs', lat: 9.0562, lng: 7.4480),
-    AbujaDistrict(id: 'guzape', name: 'Guzape & Asokoro Ext.', zone: 'Phase 2', estimatedHours: '2 - 3 hrs', lat: 9.0190, lng: 7.5085),
-    AbujaDistrict(id: 'apo-gudu', name: 'Apo Resettlement & Gudu', zone: 'Phase 3', estimatedHours: '2 - 3.5 hrs', lat: 8.9980, lng: 7.4820),
-    AbujaDistrict(id: 'lifecamp', name: 'Life Camp', zone: 'Phase 3', estimatedHours: '2 - 3 hrs', lat: 9.0772, lng: 7.3921),
-    AbujaDistrict(id: 'lokogoma', name: 'Lokogoma & Sunnyvale', zone: 'Phase 3', estimatedHours: '2.5 - 4 hrs', lat: 8.9830, lng: 7.4480),
-    AbujaDistrict(id: 'galadimawa', name: 'Galadimawa', zone: 'Phase 3', estimatedHours: '2.5 - 4 hrs', lat: 9.0078, lng: 7.4342),
-    AbujaDistrict(id: 'kubwa', name: 'Kubwa', zone: 'Suburbs', estimatedHours: '3 - 4.5 hrs', lat: 9.1538, lng: 7.3220),
-    AbujaDistrict(id: 'lugbe', name: 'Lugbe & Airport Rd', zone: 'Suburbs', estimatedHours: '3 - 4.5 hrs', lat: 8.9868, lng: 7.3733),
-    AbujaDistrict(id: 'dawaki', name: 'Dawaki & Dutse', zone: 'Suburbs', estimatedHours: '3 - 4 hrs', lat: 9.1342, lng: 7.3860),
-    AbujaDistrict(id: 'bwari', name: 'Bwari', zone: 'Suburbs', estimatedHours: '4 - 6 hrs', lat: 9.2895, lng: 7.3802),
-    AbujaDistrict(id: 'karu-nyanya', name: 'Karu & Nyanya Axis', zone: 'Suburbs', estimatedHours: '3 - 5 hrs', lat: 9.0285, lng: 7.5715),
+    AbujaDistrict(id: 'wuse', name: 'Wuse 1 & 2', zone: 'Phase 1', lat: 9.0765, lng: 7.4760),
+    AbujaDistrict(id: 'maitama', name: 'Maitama', zone: 'Phase 1', lat: 9.0882, lng: 7.4934),
+    AbujaDistrict(id: 'garki', name: 'Garki 1 & 2', zone: 'Phase 1', lat: 9.0331, lng: 7.4892),
+    AbujaDistrict(id: 'asokoro', name: 'Asokoro', zone: 'Phase 1', lat: 9.0480, lng: 7.5240),
+    AbujaDistrict(id: 'central', name: 'Central Business District', zone: 'Central', lat: 9.0579, lng: 7.4951),
+    AbujaDistrict(id: 'utako-jabi', name: 'Utako & Jabi', zone: 'Phase 2', lat: 9.0695, lng: 7.4368),
+    AbujaDistrict(id: 'gwarinpa', name: 'Gwarinpa Estate', zone: 'Phase 2', lat: 9.1099, lng: 7.4042),
+    AbujaDistrict(id: 'katampe', name: 'Katampe & Mabushi', zone: 'Phase 2', lat: 9.0994, lng: 7.4563),
+    AbujaDistrict(id: 'wuye', name: 'Wuye', zone: 'Phase 2', lat: 9.0562, lng: 7.4480),
+    AbujaDistrict(id: 'guzape', name: 'Guzape & Asokoro Ext.', zone: 'Phase 2', lat: 9.0190, lng: 7.5085),
+    AbujaDistrict(id: 'apo-gudu', name: 'Apo Resettlement & Gudu', zone: 'Phase 3', lat: 8.9980, lng: 7.4820),
+    AbujaDistrict(id: 'lifecamp', name: 'Life Camp', zone: 'Phase 3', lat: 9.0772, lng: 7.3921),
+    AbujaDistrict(id: 'lokogoma', name: 'Lokogoma & Sunnyvale', zone: 'Phase 3', lat: 8.9830, lng: 7.4480),
+    AbujaDistrict(id: 'galadimawa', name: 'Galadimawa', zone: 'Phase 3', lat: 9.0078, lng: 7.4342),
+    AbujaDistrict(id: 'kubwa', name: 'Kubwa', zone: 'Suburbs', lat: 9.1538, lng: 7.3220),
+    AbujaDistrict(id: 'lugbe', name: 'Lugbe & Airport Rd', zone: 'Suburbs', lat: 8.9868, lng: 7.3733),
+    AbujaDistrict(id: 'dawaki', name: 'Dawaki & Dutse', zone: 'Suburbs', lat: 9.1342, lng: 7.3860),
+    AbujaDistrict(id: 'bwari', name: 'Bwari', zone: 'Suburbs', lat: 9.2895, lng: 7.3802),
+    AbujaDistrict(id: 'karu-nyanya', name: 'Karu & Nyanya Axis', zone: 'Suburbs', lat: 9.0285, lng: 7.5715),
   ];
 
   static AbujaDistrict findNearestDistrict(double lat, double lng) {
@@ -82,32 +91,28 @@ class AppConfig {
     return null;
   }
 
-  /// Computes current Abuja (WAT, UTC+1) operating status.
-  static ({bool isSameDayAvailable, String shortBanner, List<String> deliverySlots})
-      getAbujaOperatingStatus() {
-    final watNow = DateTime.now().toUtc().add(const Duration(hours: 1));
-    final hour = watNow.hour;
-    final isSameDay = hour >= 7 && hour < 15;
-    if (isSameDay) {
-      return (
-        isSameDayAvailable: true,
-        shortBanner: 'Same-day fresh Abuja dispatch open · Order before 3:00 PM',
-        deliverySlots: const [
-          'Today · Afternoon (1:00 PM - 4:00 PM)',
-          'Today · Evening (4:00 PM - 7:00 PM)',
-          'Tomorrow · Morning (8:00 AM - 11:00 AM)',
-          'Tomorrow · Afternoon (12:00 PM - 3:00 PM)',
-        ],
-      );
+  /// Delivery is every Wednesday and Saturday, Abuja time (UTC+1). Order by
+  /// Monday 8 PM for Wednesday, or Thursday 8 PM for Saturday. The server sets
+  /// the real date when payment is confirmed; this only tells customers what to expect.
+  static ({DateTime nextDate, String nextLabel, String banner}) getDeliverySchedule([DateTime? now]) {
+    final wat = (now ?? DateTime.now()).toUtc().add(const Duration(hours: 1));
+    var day = DateTime.utc(wat.year, wat.month, wat.day);
+    while ((day.weekday != DateTime.wednesday && day.weekday != DateTime.saturday) ||
+        !wat.isBefore(day.subtract(const Duration(hours: 28)))) {
+      day = day.add(const Duration(days: 1));
     }
+    final weekday = DateFormat('EEEE');
+    final cutoffDay = weekday.format(day.subtract(const Duration(days: 2)));
     return (
-      isSameDayAvailable: false,
-      shortBanner: 'Next-day fresh delivery · Delivering Tomorrow 8:00 AM',
-      deliverySlots: const [
-        'Tomorrow · Morning (8:00 AM - 11:00 AM)',
-        'Tomorrow · Midday (11:00 AM - 2:00 PM)',
-        'Tomorrow · Afternoon (2:00 PM - 5:00 PM)',
-      ],
+      nextDate: day,
+      nextLabel: DateFormat('EEEE, d MMMM').format(day),
+      banner: 'Free delivery Wed & Sat · Order by $cutoffDay 8 PM for ${weekday.format(day)}',
     );
+  }
+
+  /// "2026-12-23" -> "Wednesday, 23 December"
+  static String? formatDeliveryDate(String? isoDate) {
+    final date = DateTime.tryParse(isoDate ?? '');
+    return date == null ? null : DateFormat('EEEE, d MMMM').format(date);
   }
 }

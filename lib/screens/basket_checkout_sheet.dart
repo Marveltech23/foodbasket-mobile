@@ -2,9 +2,9 @@ import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 
 import '../config/app_config.dart';
-import 'monnify_payment.dart';
 import '../models/models.dart';
 import '../state/app_state.dart';
+import 'payment_page.dart';
 import '../theme/app_theme.dart';
 import '../utils/security_utils.dart';
 import '../widgets/location_picker_sheet.dart';
@@ -33,7 +33,6 @@ class _BasketCheckoutSheet extends StatefulWidget {
 class _BasketCheckoutSheetState extends State<_BasketCheckoutSheet> {
   bool _inCheckoutStep = false;
   bool _locationConfirmed = false;
-  bool _riderPaymentAgreed = false;
   bool _isPlacing = false;
   bool _editingDetails = false;
   bool _isLookingUpProfile = false;
@@ -47,14 +46,13 @@ class _BasketCheckoutSheetState extends State<_BasketCheckoutSheet> {
   final _notesCtrl = TextEditingController();
   final _lookupPhoneCtrl = TextEditingController();
   final _lookupEmailCtrl = TextEditingController();
-  late String _deliverySlot;
 
   @override
   void initState() {
     super.initState();
     _syncFromProfile(widget.state.customerProfile, overwrite: true);
     widget.state.addListener(_onStateChanged);
-    _deliverySlot = AppConfig.getAbujaOperatingStatus().deliverySlots.first;
+    widget.state.refreshMinOrder();
   }
 
   void _onStateChanged() {
@@ -142,13 +140,6 @@ class _BasketCheckoutSheetState extends State<_BasketCheckoutSheet> {
       return;
     }
 
-    if (!_riderPaymentAgreed) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Please confirm that you will pay the rider for delivery on arrival.')),
-      );
-      return;
-    }
-
     setState(() => _isPlacing = true);
     final profile = CustomerProfile(
       name: _nameCtrl.text.trim(),
@@ -159,12 +150,9 @@ class _BasketCheckoutSheetState extends State<_BasketCheckoutSheet> {
       landmark: _landmarkCtrl.text.trim().isEmpty ? null : _landmarkCtrl.text.trim(),
     );
 
-    final combinedNotes = '[Delivery Window: $_deliverySlot]'
-        '${_notesCtrl.text.trim().isNotEmpty ? ' — ${_notesCtrl.text.trim()}' : ''}';
-
     final res = await widget.state.placeOrder(
       customer: profile,
-      deliveryInstructions: combinedNotes,
+      deliveryInstructions: _notesCtrl.text.trim(),
     );
 
     if (!mounted) return;
@@ -177,16 +165,16 @@ class _BasketCheckoutSheetState extends State<_BasketCheckoutSheet> {
       return;
     }
 
-    // Pay straight away (Monnify opens on top of this sheet), then show the order.
-    await payForOrderWithMonnify(context, widget.state, res.order!);
-    if (!mounted) return;
+    // Paystack opens on top of this sheet. If it is not paid, stay here: the
+    // basket is still saved and the customer can try again.
+    final paid = await payForOrder(context, widget.state, res.order!);
+    if (!mounted || !paid) return;
     Navigator.of(context).pop();
     widget.state.setTab(3);
   }
 
   @override
   Widget build(BuildContext context) {
-    final slots = AppConfig.getAbujaOperatingStatus().deliverySlots;
     return AnimatedBuilder(
       animation: widget.state,
       builder: (_, _) {
@@ -250,7 +238,7 @@ class _BasketCheckoutSheetState extends State<_BasketCheckoutSheet> {
                               ),
                             )
                           : _inCheckoutStep
-                              ? _buildCheckoutForm(scrollCtrl, state, slots)
+                              ? _buildCheckoutForm(scrollCtrl, state)
                               : _buildBasketList(scrollCtrl, state),
                     ),
                     if (state.cart.isNotEmpty)
@@ -266,7 +254,7 @@ class _BasketCheckoutSheetState extends State<_BasketCheckoutSheet> {
                             Row(
                               mainAxisAlignment: MainAxisAlignment.spaceBetween,
                               children: [
-                                const Text('Foodstuffs Subtotal', style: TextStyle(fontSize: 13)),
+                                const Text('Total', style: TextStyle(fontSize: 13)),
                                 Text(
                                   SecurityUtils.formatNaira(state.cartSubtotal),
                                   style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
@@ -288,10 +276,20 @@ class _BasketCheckoutSheetState extends State<_BasketCheckoutSheet> {
                               ],
                             ),
                             const SizedBox(height: 12),
+                            if (state.amountToMinimum > 0) ...[
+                              LinearProgressIndicator(value: state.cartSubtotal / state.minOrder, color: AppColors.brand),
+                              const SizedBox(height: 6),
+                              Text(
+                                'Add ${SecurityUtils.formatNaira(state.amountToMinimum)} more to check out. '
+                                'Minimum order ${SecurityUtils.formatNaira(state.minOrder)}, free delivery.',
+                                style: const TextStyle(fontSize: 13, color: AppColors.inkSecondary),
+                              ),
+                              const SizedBox(height: 10),
+                            ],
                             SizedBox(
                               width: double.infinity,
                               child: FilledButton(
-                                onPressed: _isPlacing
+                                onPressed: _isPlacing || state.amountToMinimum > 0
                                     ? null
                                     : () {
                                         if (_inCheckoutStep) {
@@ -306,7 +304,7 @@ class _BasketCheckoutSheetState extends State<_BasketCheckoutSheet> {
                                         height: 18,
                                         child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
                                       )
-                                    : Text(_inCheckoutStep ? 'Place Order & Pay ${SecurityUtils.formatNaira(state.cartSubtotal)}' : 'Proceed to Checkout'),
+                                    : Text(_inCheckoutStep ? 'Pay ${SecurityUtils.formatNaira(state.cartSubtotal)}' : 'Proceed to Checkout'),
                               ),
                             ),
                           ],
@@ -399,7 +397,7 @@ class _BasketCheckoutSheetState extends State<_BasketCheckoutSheet> {
     );
   }
 
-  Widget _buildCheckoutForm(ScrollController scrollCtrl, AppState state, List<String> slots) {
+  Widget _buildCheckoutForm(ScrollController scrollCtrl, AppState state) {
     final saved = state.customerProfile;
     final showSavedCard = _hasCompleteSavedProfile(saved) && !_editingDetails;
 
@@ -590,21 +588,13 @@ class _BasketCheckoutSheetState extends State<_BasketCheckoutSheet> {
             ),
           ],
           const SizedBox(height: 10),
-          DropdownButtonFormField<String>(
-            initialValue: slots.contains(_deliverySlot) ? _deliverySlot : slots.first,
-            isExpanded: true,
-            decoration: const InputDecoration(labelText: 'Preferred Abuja Delivery Window'),
-            items: slots
-                .map(
-                  (s) => DropdownMenuItem(
-                    value: s,
-                    child: Text(s, overflow: TextOverflow.ellipsis),
-                  ),
-                )
-                .toList(),
-            onChanged: (v) {
-              if (v != null) setState(() => _deliverySlot = v);
-            },
+          Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(color: AppColors.brandSoft, borderRadius: BorderRadius.circular(10)),
+            child: Text(
+              'Free delivery on ${AppConfig.getDeliverySchedule().nextLabel}',
+              style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: AppColors.brand),
+            ),
           ),
           const SizedBox(height: 10),
           TextFormField(
@@ -624,36 +614,6 @@ class _BasketCheckoutSheetState extends State<_BasketCheckoutSheet> {
             title: Text(
               'I confirm my Abuja delivery location is ${state.selectedDistrict.name} and the address above is accurate for dispatch delivery.',
               style: const TextStyle(fontSize: 13, height: 1.4),
-            ),
-          ),
-          const SizedBox(height: 12),
-          Material(
-            color: const Color(0xFFFFFBEB),
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(10),
-              side: const BorderSide(color: Color(0xFFFDE68A)),
-            ),
-            child: Padding(
-              padding: const EdgeInsets.all(12),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Text(
-                    AppConfig.deliveryNotice,
-                    style: TextStyle(fontSize: 13, height: 1.4),
-                  ),
-                  CheckboxListTile(
-                    value: _riderPaymentAgreed,
-                    onChanged: (v) => setState(() => _riderPaymentAgreed = v ?? false),
-                    controlAffinity: ListTileControlAffinity.leading,
-                    contentPadding: EdgeInsets.zero,
-                    title: const Text(
-                      AppConfig.deliveryConsent,
-                      style: TextStyle(fontSize: 13, height: 1.4, fontWeight: FontWeight.w600),
-                    ),
-                  ),
-                ],
-              ),
             ),
           ),
         ],

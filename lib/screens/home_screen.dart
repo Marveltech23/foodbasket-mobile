@@ -15,7 +15,7 @@ class HomeScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final hours = AppConfig.getAbujaOperatingStatus();
+    final hours = AppConfig.getDeliverySchedule();
     final popularProducts = state.products.where((p) => p.isPopular && p.inStock).toList();
     final featuredProducts = popularProducts.isNotEmpty
         ? popularProducts.take(6).toList()
@@ -47,22 +47,19 @@ class HomeScreen extends StatelessWidget {
                           height: 7,
                           decoration: BoxDecoration(
                             shape: BoxShape.circle,
-                            color: hours.isSameDayAvailable
-                                ? AppColors.statusSuccess
-                                : AppColors.statusWarning,
+                            color: AppColors.statusSuccess,
                           ),
                         ),
                         const SizedBox(width: 8),
                         Expanded(
                           child: Text(
-                            hours.shortBanner,
+                            hours.banner,
                             style: const TextStyle(
                               fontSize: 12,
                               fontWeight: FontWeight.w500,
                               color: AppColors.inkSecondary,
                             ),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
+                            maxLines: 2,
                           ),
                         ),
                       ],
@@ -157,7 +154,7 @@ class HomeScreen extends StatelessWidget {
                               ),
                               const SizedBox(height: 6),
                               const Text(
-                                'Fresh Nigerian raw foodstuffs at honest daily prices — hand-inspected and dispatched across Abuja.',
+                                'Fresh Nigerian raw foodstuffs at honest prices — hand-inspected and dispatched across Abuja.',
                                 style: TextStyle(
                                   fontSize: 14,
                                   color: AppColors.inkSecondary,

@@ -9,6 +9,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../config/app_config.dart';
 import '../models/models.dart';
 import '../services/supabase_service.dart';
+import '../utils/security_utils.dart';
 
 class AppState extends ChangeNotifier {
   final SupabaseService _service;
@@ -22,6 +23,7 @@ class AppState extends ChangeNotifier {
   static const _kOrderIdsKey = 'fb_mobile_tracked_orders_v1';
   static const _kRequestIdsKey = 'fb_mobile_tracked_requests_v1';
   static const _kKnownPhonesKey = 'fb_mobile_known_phones_v1';
+  static const _kPendingCheckoutKey = 'fb_mobile_pending_checkout_v1';
 
   bool isLoadingCatalog = true;
   String? catalogError;
@@ -47,6 +49,10 @@ class AppState extends ChangeNotifier {
 
   Timer? _pollTimer;
 
+  /// The owner's minimum order. The server enforces it too.
+  int minOrder = AppConfig.defaultMinOrder;
+  int get amountToMinimum => cartSubtotal >= minOrder ? 0 : minOrder - cartSubtotal;
+
   int get cartItemCount => cart.fold(0, (sum, i) => sum + i.quantity);
   int get cartSubtotal => cart.fold(0, (sum, i) => sum + i.lineSubtotal);
 
@@ -61,6 +67,7 @@ class AppState extends ChangeNotifier {
     await _restoreLocalState();
     await Future.wait([
       refreshCatalog(),
+      refreshMinOrder(),
       refreshTrackedActivity(silent: true),
     ]);
 
@@ -77,6 +84,47 @@ class AppState extends ChangeNotifier {
   void dispose() {
     _pollTimer?.cancel();
     super.dispose();
+  }
+
+  Future<void> refreshMinOrder() async {
+    final value = await _service.fetchMinOrder();
+    if (value != null && value != minOrder) {
+      minOrder = value;
+      notifyListeners();
+    }
+  }
+
+  // The unpaid order made from this basket. The basket is emptied only once
+  // that order is paid, and trying again within 2 hours reuses the same order.
+  static const _reuseOrderFor = Duration(hours: 2);
+
+  String get _cartSignature {
+    final lines = cart
+        .map((i) => [i.productId, i.variantId, i.quantity, i.unitPrice, i.specialInstructions ?? ''].join(':'))
+        .toList()
+      ..sort();
+    return lines.join('|');
+  }
+
+  Future<Map<String, dynamic>?> _readPendingCheckout() async {
+    final prefs = await SharedPreferences.getInstance();
+    try {
+      final saved = jsonDecode(prefs.getString(_kPendingCheckoutKey) ?? 'null');
+      return saved is Map ? Map<String, dynamic>.from(saved) : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> _settlePendingCheckout() async {
+    final pending = await _readPendingCheckout();
+    if (pending == null) return;
+    final paid = orders.any((o) => o.id == pending['orderId'] && o.paymentStatus == 'paid');
+    if (!paid) return;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove(_kPendingCheckoutKey);
+    // Keep anything the customer added after they placed the order.
+    if (pending['cart'] == _cartSignature) await clearCart();
   }
 
   Future<void> _restoreLocalState() async {
@@ -312,21 +360,44 @@ class AppState extends ChangeNotifier {
   Future<({bool ok, OrderModel? order, String? error})> placeOrder({
     required CustomerProfile customer,
     required String deliveryInstructions,
-    String paymentMethod = 'monnify',
   }) async {
     if (cart.isEmpty) {
       return (ok: false, order: null, error: 'Your basket is empty.');
+    }
+    if (amountToMinimum > 0) {
+      return (
+        ok: false,
+        order: null,
+        error: 'Add ${SecurityUtils.formatNaira(amountToMinimum)} more to check out.',
+      );
+    }
+    final details = jsonEncode([customer.toJson(), deliveryInstructions]);
+    final pending = await _readPendingCheckout();
+    if (pending != null &&
+        pending['cart'] == _cartSignature &&
+        pending['details'] == details &&
+        DateTime.now().millisecondsSinceEpoch - (pending['at'] as int? ?? 0) < _reuseOrderFor.inMilliseconds) {
+      final match = orders.where((o) => o.id == pending['orderId'] && o.paymentStatus == 'pending');
+      if (match.isNotEmpty) return (ok: true, order: match.first, error: null);
     }
     final res = await _service.createVerifiedOrder(
       customer: customer,
       items: cart,
       deliveryInstructions: deliveryInstructions,
-      paymentMethod: paymentMethod,
     );
     if (res.ok && res.order != null) {
       await saveCustomerProfile(customer);
       await _rememberTrackedOrder(res.order!);
-      await clearCart();
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(
+        _kPendingCheckoutKey,
+        jsonEncode({
+          'orderId': res.order!.id,
+          'cart': _cartSignature,
+          'details': details,
+          'at': DateTime.now().millisecondsSinceEpoch,
+        }),
+      );
       HapticFeedback.mediumImpact();
     }
     return res;
@@ -373,6 +444,7 @@ class AppState extends ChangeNotifier {
           .toList();
 
       if (fetchedOrders.isNotEmpty) orders = fetchedOrders;
+      await _settlePendingCheckout();
       if (fetchedReqs.isNotEmpty) customRequests = fetchedReqs;
 
       // Subtle haptic alert if any order stage changed or a new quotation arrived
@@ -451,20 +523,20 @@ class AppState extends ChangeNotifier {
   }
 
   Future<({bool ok, String? checkoutUrl, String? reference, String? redirectUrl, String? error})>
-      startMonnifyPayment(OrderModel order) {
-    return _service.startMonnifyPayment(
+      startPayment(OrderModel order) {
+    return _service.startPayment(
       orderId: order.id,
       phone: order.customerPhone,
       email: order.customerEmail,
     );
   }
 
-  Future<({String status, String? error})> verifyMonnifyPayment({
+  Future<({String status, String? error})> verifyPayment({
     required String reference,
     required String orderId,
   }) async {
-    final res = await _service.verifyMonnifyPayment(reference: reference, orderId: orderId);
-    await refreshTrackedActivity(silent: true);
+    final res = await _service.verifyPayment(reference: reference, orderId: orderId);
+    if (res.status == 'paid') await refreshTrackedActivity(silent: true);
     return res;
   }
 
